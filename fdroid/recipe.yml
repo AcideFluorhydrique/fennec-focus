@@ -1,0 +1,46 @@
+# Draft of the fdroiddata recipe, not submitted yet. The build workflow reads
+# srclibs:, sudo: and ndk: from the last entry of Builds:. They come from
+# org.mozilla.fennec_fdroid.yml; take them from there again when the
+# fennecbuild submodule moves to a new version.
+Categories:
+  - Browser
+  - Internet
+License: MPL-2.0
+SourceCode: https://github.com/AcideFluorhydrique/fennec-focus
+IssueTracker: https://github.com/AcideFluorhydrique/fennec-focus/issues
+
+RepoType: git
+Repo: https://github.com/AcideFluorhydrique/fennec-focus.git
+
+Builds:
+  - versionName: 162.0.1
+    versionCode: 1620120
+    commit: main
+    timeout: 36000
+    sudo:
+      - echo "deb https://deb.debian.org/debian bookworm main" > /etc/apt/sources.list.d/bookworm.list
+      - apt-get update
+      - apt-get install -y -t bookworm openjdk-17-jdk-headless
+      - apt-get install -y cmake make m4 pkg-config python-is-python3 python3-venv
+        python3-zstandard tcl gyp ninja-build bzip2 libffi-dev libsqlite3-dev binutils-dev
+        clang lld llvm libssl-dev libxml2-dev zlib1g-dev nodejs terser rustup openjdk-25-jdk-headless
+      - update-java-alternatives -s java-1.25.0-openjdk-amd64
+    output: 
+      ../srclib/MozFennec/obj/gradle/build/mobile/android/focus-android/app/outputs/apk/klar/release/*-release-unsigned.apk
+    submodules: true
+    srclibs:
+      - MozFennec@FIREFOX-ANDROID_162_0_1_RELEASE
+      - MozAppServices@1040492f871cf8f4ce7fc36b0d6b8862113a708f
+      - MozGlean@v71.2.0
+      - MozGleanAS@v71.0.0
+      - UnifiedPushAC@1.0.9
+      - gmscore@v0.3.18.252432
+      - wasi-sdk@wasi-sdk-34
+      - llvm@ca7933e47d3a3451d81e72ac174dcb5aa28b59d1
+      - llvm_android@387fa4393dd149c6206bbd4528edd44649f74203
+      - toolchain-utils@9b4f94761eea83b6edd1b59f485cddff6bd01b38
+    prebuild: ./prebuild.sh $$VERSION$$ $$VERCODE$$
+    scanignore:
+      - fennecbuild/a-s-overlay/components/remote_settings/dumps/main/attachments/search-config-icons/
+    build: ./build.sh
+    ndk: 30.0.16248370
