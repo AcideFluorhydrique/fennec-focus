@@ -40,6 +40,14 @@ bash /tmp/sudo.sh > /tmp/sudo.log 2>&1 || { tail -50 /tmp/sudo.log; exit 1; }
 
 mkdir -p $build
 cp -a /w/repo $build/app
+# Files uploaded on GitHub's website lose the executable bit, and submodules
+# cannot be added there.
+chmod +x $build/app/*.sh
+if [ ! -f $build/app/fennecbuild/prebuild.sh ]; then
+    rm -rf $build/app/fennecbuild
+    git clone -q https://gitlab.com/relan/fennecbuild.git $build/app/fennecbuild
+    git -C $build/app/fennecbuild checkout -q b065c1071a5f2c7fa87f102fcba385d82681467f
+fi
 chown -R vagrant: $build "$ANDROID_HOME"
 path=$(sudo --user vagrant -i printenv PATH)
 as_user() {
