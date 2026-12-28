@@ -1,0 +1,100 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Usage: container.sh toolchain|app   (as root, in F-Droid's buildserver image)
+#
+# Lays the sources out as fdroid build does (/home/vagrant/build/app and
+# /home/vagrant/build/srclib), runs the recipe's sudo: commands, then
+# prebuild.sh and one half of build.sh as the vagrant user.
+#   /w/repo  this repository with its submodule
+#   /w/tc    toolchain.tar.zst, written by "toolchain" and read by "app"
+#   /w/out   the unsigned APK
+
+set -euo pipefail
+part=$1
+export DEBIAN_FRONTEND=noninteractive
+home=/home/vagrant
+build=$home/build
+
+log() { echo "==== $(date -u +%T) $* | free: $(df -h --output=avail $home | tail -1 | tr -d ' ')"; }
+
+set +u
+source /etc/profile.d/bsenv.sh
+set -u
+export ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
+
+log "packages"
+apt-get update -q
+# What F-Droid's server has before the recipe's sudo: commands
+apt-get install -y -q sudo zstd python3-yaml openjdk-21-jdk-headless > /dev/null
+python3 - /w/repo/fdroid/recipe.yml /tmp <<'PY'
+import sys, yaml
+b = yaml.safe_load(open(sys.argv[1]))["Builds"][-1]
+out = sys.argv[2]
+open(out + "/sudo.sh", "w").write("set -eux\n" + "\n".join(b["sudo"]) + "\n")
+open(out + "/srclibs", "w").write("".join(s.replace("@", " ") + "\n" for s in b["srclibs"]))
+open(out + "/env", "w").write(f"VERSION={b['versionName']}\nCODE={b['versionCode']}\nNDK={b['ndk']}\n")
+PY
+source /tmp/env
+bash /tmp/sudo.sh > /tmp/sudo.log 2>&1 || { tail -50 /tmp/sudo.log; exit 1; }
+
+mkdir -p $build
+cp -a /w/repo $build/app
+chown -R vagrant: $build "$ANDROID_HOME"
+path=$(sudo --user vagrant -i printenv PATH)
+as_user() {
+    sudo --user vagrant env HOME=$home PATH="$path" LANG=C.UTF-8 \
+        ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" \
+        ANDROID_NDK="$ANDROID_HOME/ndk/$NDK" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK" "$@"
+}
+as_user git -C $home/gradlew-fdroid pull -q || echo "gradlew-fdroid not updated"
+
+log "sources"
+as_user bash -euo pipefail -s "$build/srclib" <<'FETCH'
+declare -A url=(
+    [MozFennec]=https://github.com/mozilla-firefox/firefox
+    [MozAppServices]=https://github.com/mozilla/application-services.git
+    [MozGlean]=https://github.com/mozilla/glean.git
+    [MozGleanAS]=https://github.com/mozilla/glean.git
+    [UnifiedPushAC]=https://gitlab.com/ironfox-oss/unifiedpush-ac.git
+    [gmscore]=https://github.com/microg/GmsCore.git
+    [wasi-sdk]=https://github.com/WebAssembly/wasi-sdk.git
+    [llvm]=https://github.com/llvm/llvm-project.git
+    [llvm_android]=https://android.googlesource.com/toolchain/llvm_android.git
+    [toolchain-utils]=https://android.googlesource.com/platform/external/toolchain-utils.git
+)
+retry() { for i in 1 2 3; do "$@" < /dev/null && return; sleep $((i * 15)); done; return 1; }
+while read -r name ref; do
+    dir=$1/$name
+    git init -q "$dir"
+    git -C "$dir" remote add origin "${url[$name]}"
+    retry git -C "$dir" fetch -q --depth 1 origin "$ref"
+    git -C "$dir" checkout -q FETCH_HEAD
+    case $name in
+        # Prepare: of their srclibs in fdroiddata
+        MozAppServices | wasi-sdk) (cd "$dir" && retry git submodule update -q --init --depth 1) ;;
+    esac
+    echo "$name $(git -C "$dir" rev-parse HEAD)"
+done < /tmp/srclibs
+FETCH
+as_user sdkmanager "ndk;$NDK" > /dev/null
+[ -f "$ANDROID_HOME/ndk/$NDK/source.properties" ]
+
+log "prebuild.sh"
+cd $build/app
+as_user ./prebuild.sh "$VERSION" "$CODE"
+
+if [ "$part" = app ]; then
+    zstd -dc /w/tc/toolchain.tar.zst | as_user tar -xf - -C $build
+fi
+
+log "build.sh $part"
+as_user ./build.sh "$part"
+log "build.sh $part finished"
+
+if [ "$part" = toolchain ]; then
+    tar -C $build -cf - srclib/llvm/build/stage1/clang srclib/wasi-sdk/build/sysroot/install \
+        | zstd -q -T0 -10 -o /w/tc/toolchain.tar.zst
+else
+    cp -v $build/srclib/MozFennec/obj/gradle/build/mobile/android/focus-android/app/outputs/apk/klar/release/*-release-unsigned.apk /w/out/
+fi
