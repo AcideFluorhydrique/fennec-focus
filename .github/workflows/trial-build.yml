@@ -1,0 +1,105 @@
+name: Trial build (arm64)
+
+# 手動試編：在 F-Droid 的 buildserver 映像裡照 fdroid/recipe.yml 編 arm64，不打 tag、不發佈。
+# GitHub 每個 job 最多 6 小時，所以分兩段：toolchain（LLVM、WASI）和 app（引擎和 App）。
+# app 失敗時，把這次的 run ID 填進 toolchain_run 再跑，就不用重編工具鏈。
+
+on:
+  workflow_dispatch:
+    inputs:
+      toolchain_run:
+        description: "沿用這個 run 編好的工具鏈（run ID，空白 = 重新編）"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  IMAGE: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie
+
+jobs:
+  toolchain:
+    if: inputs.toolchain_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af > /dev/null || true
+          df -h /
+      - uses: actions/checkout@v5
+        with:
+          path: repo
+          submodules: true
+          persist-credentials: false
+      - name: Build LLVM and the WASI sysroot
+        run: |
+          mkdir -p tc
+          docker run --rm -v "$PWD:/w" --entrypoint /bin/bash "$IMAGE" /w/repo/.github/scripts/container.sh toolchain
+          ls -lh tc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-arm64
+          path: tc/toolchain.tar.zst
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  app:
+    needs: toolchain
+    if: ${{ !cancelled() && (needs.toolchain.result == 'success' || inputs.toolchain_run != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af > /dev/null || true
+          df -h /
+      - uses: actions/checkout@v5
+        with:
+          path: repo
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: toolchain-arm64
+          path: tc
+          run-id: ${{ inputs.toolchain_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Build the engine and the app
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD:/w" --entrypoint /bin/bash "$IMAGE" /w/repo/.github/scripts/container.sh app
+      # A key made for this run only: the APK can be installed for testing, but
+      # cannot update one from another run (uninstall that first).
+      - name: Sign for testing
+        run: |
+          docker run --rm -v "$PWD/out:/out" --entrypoint /bin/bash "$IMAGE" -ec '
+            source /etc/profile.d/bsenv.sh
+            sdkmanager "build-tools;36.0.0" > /dev/null
+            bt=${ANDROID_HOME:-/opt/android-sdk}/build-tools/36.0.0
+            keytool -genkeypair -keystore /tmp/test.jks -storepass android -alias test \
+              -dname CN=test -keyalg RSA -keysize 2048 -validity 3650
+            for apk in /out/*-unsigned.apk; do
+              "$bt/zipalign" -p 4 "$apk" /tmp/aligned.apk
+              "$bt/apksigner" sign --ks /tmp/test.jks --ks-pass pass:android \
+                --out "${apk%-unsigned.apk}-test-signed.apk" /tmp/aligned.apk
+              "$bt/aapt2" dump badging "${apk%-unsigned.apk}-test-signed.apk" \
+                | grep -E "^(package|application-label:|native-code)"
+              rm /tmp/aligned.apk
+            done
+          '
+          ls -lh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-apk-arm64
+          path: out/*.apk
+          retention-days: 14
+          if-no-files-found: error
