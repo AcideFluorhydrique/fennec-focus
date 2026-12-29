@@ -34,10 +34,10 @@ jobs:
           df -h /
       - name: Add swap
         run: |
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo dd if=/dev/zero of=/swap-ci bs=1M count=16384 status=none
+          sudo chmod 600 /swap-ci
+          sudo mkswap /swap-ci
+          sudo swapon /swap-ci
           free -h
       - uses: actions/checkout@v5
         with:
@@ -71,10 +71,10 @@ jobs:
           df -h /
       - name: Add swap
         run: |
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo dd if=/dev/zero of=/swap-ci bs=1M count=16384 status=none
+          sudo chmod 600 /swap-ci
+          sudo mkswap /swap-ci
+          sudo swapon /swap-ci
           free -h
       - uses: actions/checkout@v5
         with:
