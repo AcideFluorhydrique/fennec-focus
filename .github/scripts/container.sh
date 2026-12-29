@@ -72,6 +72,7 @@ declare -A url=(
     [toolchain-utils]=https://android.googlesource.com/platform/external/toolchain-utils.git
 )
 retry() { for i in 1 2 3; do "$@" < /dev/null && return; sleep $((i * 15)); done; return 1; }
+git config --global url.https://github.com/autotools-mirror/config.git.insteadOf https://git.savannah.gnu.org/git/config.git
 while read -r name ref; do
     dir=$1/$name
     git init -q "$dir"
