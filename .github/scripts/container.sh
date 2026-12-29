@@ -77,7 +77,11 @@ while read -r name ref; do
     dir=$1/$name
     git init -q "$dir"
     git -C "$dir" remote add origin "${url[$name]}"
-    retry git -C "$dir" fetch -q --depth 1 origin "$ref"
+    if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+        retry git -C "$dir" fetch -q --depth 1 origin "$ref"
+    else
+        retry git -C "$dir" fetch -q --depth 1 origin "refs/tags/$ref:refs/tags/$ref"
+    fi
     git -C "$dir" checkout -q FETCH_HEAD
     case $name in
         # Prepare: of their srclibs in fdroiddata
