@@ -5,8 +5,9 @@
 #
 # Lays the sources out as fdroid build does (/home/vagrant/build/app and
 # /home/vagrant/build/srclib), runs the recipe's sudo: commands, then
-# prebuild.sh and one half of build.sh as the vagrant user.
-#   /w/repo  this repository with its submodule
+# prebuild.sh and one half of build.sh as the vagrant user. The scripts are
+# those of the fennecbuild branch $BRANCH at $FENNECBUILD.
+#   /w/repo  this repository: the recipe
 #   /w/tc    toolchain.tar.zst, written by "toolchain" and read by "app"
 #   /w/out   the unsigned APK
 
@@ -39,15 +40,19 @@ source /tmp/env
 bash /tmp/sudo.sh > /tmp/sudo.log 2>&1 || { tail -50 /tmp/sudo.log; exit 1; }
 
 mkdir -p $build
-cp -a /w/repo $build/app
-# Files uploaded on GitHub's website lose the executable bit, and submodules
-# cannot be added there.
-chmod +x $build/app/*.sh
-if [ ! -f $build/app/fennecbuild/prebuild.sh ]; then
-    rm -rf $build/app/fennecbuild
-    git clone -q https://gitlab.com/relan/fennecbuild.git $build/app/fennecbuild
-    git -C $build/app/fennecbuild checkout -q b065c1071a5f2c7fa87f102fcba385d82681467f
-fi
+git clone -q --depth 1 -b "$BRANCH" "$FENNECBUILD" $build/app
+git -C $build/app log -1 --format='fennecbuild %H %s'
+# GitHub's jobs stop after 6 hours: split build.sh before the microG libraries
+python3 - "$part" $build/app/build.sh $build/app/build-part.sh <<'PY'
+import sys
+part, src, dst = sys.argv[1:]
+text = open(src, encoding="utf-8").read()
+llvm, microg = "# Build LLVM\n", "# Build microG libraries\n"
+assert text.count(llvm) == text.count(microg) == 1, "build.sh has changed"
+llvm, microg = text.index(llvm), text.index(microg)
+text = {"toolchain": text[:microg], "app": text[:llvm] + text[microg:]}[part]
+open(dst, "w", encoding="utf-8").write(text)
+PY
 chown -R vagrant: $build "$ANDROID_HOME"
 path=$(sudo --user vagrant -i printenv PATH)
 as_user() {
@@ -95,14 +100,14 @@ as_user sdkmanager "ndk;$NDK" > /dev/null
 
 log "prebuild.sh"
 cd $build/app
-as_user ./prebuild.sh "$VERSION" "$CODE"
+as_user ./prebuild.sh "$VERSION" "$CODE" klar
 
 if [ "$part" = app ]; then
     zstd -dc /w/tc/toolchain.tar.zst | as_user tar -xf - -C $build
 fi
 
 log "build.sh $part"
-as_user ./build.sh "$part"
+as_user bash ./build-part.sh klar
 log "build.sh $part finished"
 
 if [ "$part" = toolchain ]; then

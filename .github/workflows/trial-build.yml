@@ -7,6 +7,11 @@ name: Trial build (arm64)
 on:
   workflow_dispatch:
     inputs:
+      branch:
+        description: "要試編的 fennecbuild 分支（在 GitLab 的 fork）"
+        required: true
+        default: "fulvus"
+        type: string
       toolchain_run:
         description: "沿用這個 run 編好的工具鏈（run ID，空白 = 重新編）"
         required: false
@@ -18,6 +23,8 @@ permissions:
   contents: read
 
 env:
+  FENNECBUILD: https://gitlab.com/HydrofluoricAcid/fennecbuild.git
+  BRANCH: ${{ inputs.branch }}
   IMAGE: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie
 
 jobs:
@@ -47,7 +54,7 @@ jobs:
       - name: Build LLVM and the WASI sysroot
         run: |
           mkdir -p tc
-          docker run --rm -v "$PWD:/w" --entrypoint /bin/bash "$IMAGE" /w/repo/.github/scripts/container.sh toolchain
+          docker run --rm -e FENNECBUILD -e BRANCH -v "$PWD:/w" --entrypoint /bin/bash "$IMAGE" /w/repo/.github/scripts/container.sh toolchain
           ls -lh tc
       - uses: actions/upload-artifact@v4
         with:
@@ -90,7 +97,7 @@ jobs:
       - name: Build the engine and the app
         run: |
           mkdir -p out
-          docker run --rm -v "$PWD:/w" --entrypoint /bin/bash "$IMAGE" /w/repo/.github/scripts/container.sh app
+          docker run --rm -e FENNECBUILD -e BRANCH -v "$PWD:/w" --entrypoint /bin/bash "$IMAGE" /w/repo/.github/scripts/container.sh app
       # A key made for this run only: the APK can be installed for testing, but
       # cannot update one from another run (uninstall that first).
       - name: Sign for testing
